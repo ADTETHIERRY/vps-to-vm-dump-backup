@@ -1,6 +1,6 @@
 # backup-dumps
 
-Système de sauvegarde quotidienne automatisée de dumps avec relay local et rotation sur VM VMware.
+Système de sauvegarde automatisée de dumps (du lundi au vendredi) avec relay local et rotation sur VM VMware.
 
 ---
 
@@ -30,7 +30,8 @@ Système de sauvegarde quotidienne automatisée de dumps avec relay local et rot
 backup-dumps/
 ├── data_env          ← À remplir avec vos paramètres
 ├── backup_dump.sh    ← Script principal
-├── backup.log        ← Journal d'exécution (créé automatiquement)
+├── backup.log        ← Journal d'exécution du script (créé automatiquement)
+├── cron.log          ← Sortie brute des exécutions cron (créé automatiquement)
 └── README.md         ← Ce fichier
 ```
 
@@ -86,7 +87,7 @@ cat /chemin/vers/backup-dumps/backup.log
 
 ---
 
-## 5. Planifier avec cron (chaque jour à 01h00)
+## 5. Planifier avec cron (du lundi au vendredi à 10h30)
 
 ```bash
 crontab -e
@@ -95,10 +96,14 @@ crontab -e
 Ajouter à la fin :
 
 ```
-0 1 * * * /chemin/vers/backup-dumps/backup_dump.sh >> /chemin/vers/backup-dumps/backup.log 2>&1
+30 10 * * 1-5 /chemin/vers/backup-dumps/backup_dump.sh >> /chemin/vers/backup-dumps/cron.log 2>&1
 ```
 
 > ⚠️ Remplacer `/chemin/vers/backup-dumps/` par le chemin absolu réel.
+
+> ℹ️ La sortie de cron est redirigée vers `cron.log`, **pas** vers `backup.log` : le script écrit déjà
+> lui-même dans `backup.log` (via `tee`), rediriger cron au même endroit dupliquerait chaque ligne.
+> `cron.log` ne recueille donc que ce qui échappe à la fonction `log()` (erreurs brutes de `scp`/`ssh`).
 
 Vérifier l'enregistrement :
 
@@ -116,19 +121,25 @@ Le dump est renommé avec la date du **jour précédent** lors de la copie :
 YYYY-MM-DD_nom_original.sql
 ```
 
-**Exemple** : cron exécuté le `2026-08-28`, dump distant `mydb.sql` → fichier VM : `2026-08-27_mydb.sql`
+**Exemple** : cron exécuté le vendredi `2026-08-28`, dump distant `mydb.sql` → fichier VM : `2026-08-27_mydb.sql`
+
+> ⚠️ Le script ne tournant pas le week-end, l'exécution du **lundi** récupère le dump daté du **dimanche**
+> (jour précédent) ; les dumps du vendredi et du samedi ne sont jamais rapatriés.
 
 ---
 
 ## 7. Comportement de la rotation
 
-| Jour | Action | Dumps sur la VM après |
+| Exécution | Action | Dumps sur la VM après |
 |---|---|---|
 | J1 | Copie dump J0 | `J0` |
 | J2 | Copie dump J1 | `J0, J1` |
 | ... | ... | ... |
 | J7 | Copie dump J6 | `J0, J1, J2, J3, J4, J5, J6` |
 | J8 | Copie dump J7 → supprime J0 | `J1, J2, J3, J4, J5, J6, J7` |
+
+`J1`…`J8` désignent les **exécutions** du script, pas les jours calendaires : à raison de 5 exécutions
+par semaine, les 7 dumps conservés couvrent environ une semaine et demie.
 
 ---
 
@@ -137,12 +148,12 @@ YYYY-MM-DD_nom_original.sql
 Le fichier `backup.log` trace toutes les opérations :
 
 ```
-[2026-08-28 01:00:01] DÉMARRAGE DE LA SAUVEGARDE
-[2026-08-28 01:00:01] ÉTAPE 1 : Téléchargement depuis le VPS
-[2026-08-28 01:00:05] SUCCÈS : Dump téléchargé → 2026-08-27_mydb.sql (12M)
-[2026-08-28 01:00:05] ÉTAPE 2 : Copie vers la VM VMware
-[2026-08-28 01:00:08] SUCCÈS : Dump copié sur la VM
-[2026-08-28 01:00:08] ÉTAPE 3 : Rotation des dumps sur la VM (max 7)
-[2026-08-28 01:00:09] Aucune rotation nécessaire.
-[2026-08-28 01:00:09] SAUVEGARDE TERMINÉE AVEC SUCCÈS
+[2026-08-28 10:30:01] DÉMARRAGE DE LA SAUVEGARDE
+[2026-08-28 10:30:01] ÉTAPE 1 : Téléchargement depuis le VPS
+[2026-08-28 10:30:05] SUCCÈS : Dump téléchargé → 2026-08-27_mydb.sql (12M)
+[2026-08-28 10:30:05] ÉTAPE 2 : Copie vers la VM VMware
+[2026-08-28 10:30:08] SUCCÈS : Dump copié sur la VM
+[2026-08-28 10:30:08] ÉTAPE 3 : Rotation des dumps sur la VM (max 7)
+[2026-08-28 10:30:09] Aucune rotation nécessaire.
+[2026-08-28 10:30:09] SAUVEGARDE TERMINÉE AVEC SUCCÈS
 ```
